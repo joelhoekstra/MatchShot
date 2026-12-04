@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Match Shot</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="manifest" href="site.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Match Shot">
+<meta name="theme-color" content="#14161a">
 <style>
 :root{--bg:#14161a;--panel:#1e2127;--line:#343a44;--tx:#eceff4;--mut:#9aa3b2;--ac:#8fb0ff;--r:1.333;box-sizing:border-box}
 *{box-sizing:border-box}
@@ -35,12 +40,25 @@ label.sl input[type=range]{flex:1;accent-color:var(--ac)}
 .seg label:has(input:focus-visible){outline:2px solid var(--tx);outline-offset:-4px}
 input[type=text]{font:inherit;color:var(--tx);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
 #cmp{width:100%;aspect-ratio:var(--r);border:0;border-radius:10px;background:#000}
+.tabs{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tabs button{flex:1;border:0;border-radius:0;background:none;color:var(--mut)}
+.tabs button.on{background:var(--ac);color:#10131a;font-weight:600}
+.fl{display:flex;flex-direction:column;gap:4px;color:var(--mut)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.card img{width:100%;aspect-ratio:2*var(--r);object-fit:cover;border-radius:8px;background:#000}
+.card span{color:var(--mut);font-size:.85rem}
+.card button{padding:8px 10px}
 .err{color:#ff9b9b}
 </style>
 </head>
 <body>
 <main>
   <h1>Match Shot</h1>
+  <nav class="tabs" id="nav">
+    <button class="on" data-v="new">New</button>
+    <button data-v="gal">Gallery</button>
+    <button data-v="set">Settings</button>
+  </nav>
 
   <section id="s1" class="drop">
     <p>Choose the earlier photo. You can then line up a new shot with the camera, or upload an existing "after" photo and align it.</p>
@@ -86,11 +104,30 @@ input[type=text]{font:inherit;color:var(--tx);background:var(--panel);border:1px
       <input id="la" type="text" value="After" placeholder="After label" aria-label="After label">
     </div>
     <p>Edit the labels to add dates. Leave one empty to hide it.</p>
+    <input id="gname" type="text" value="Before and after" placeholder="Gallery name" aria-label="Gallery name">
+    <button id="save" class="pri">Save to gallery</button>
+    <p id="sv"></p>
     <div class="row">
       <button id="adjust">Adjust</button>
-      <button id="dl" class="pri">Download</button>
+      <button id="dl">Download</button>
       <button id="share" hidden>Share</button>
     </div>
+  </section>
+
+  <section id="s5" hidden>
+    <p id="gmsg"></p>
+    <div id="glist" style="display:flex;flex-direction:column;gap:12px;margin:12px 0"></div>
+    <button id="gref">Refresh</button>
+  </section>
+
+  <section id="s6" hidden>
+    <p>Saved comparisons are committed to the sliders folder of this repo. The token stays in this browser only. Use a fine-grained token limited to this repo with Contents: Read and write.</p>
+    <label class="fl">Owner<input id="cOwner" type="text" autocapitalize="off" autocomplete="off"></label>
+    <label class="fl">Repo<input id="cRepo" type="text" autocapitalize="off" autocomplete="off"></label>
+    <label class="fl">Branch<input id="cBranch" type="text" autocapitalize="off" autocomplete="off"></label>
+    <label class="fl">Token<input id="cToken" type="password" autocapitalize="off" autocomplete="off"></label>
+    <button id="cSave" class="pri">Save and test</button>
+    <p id="cMsg"></p>
   </section>
 </main>
 
@@ -100,7 +137,14 @@ const MAX = 1600;
 let W = 0, H = 0, refC, src, shotC, stream = null, facing = "environment", mirror = false;
 let zoom = 1, rot = 0, tx = 0, ty = 0;
 
-function show(id){ ["s1","s2","s3","s4"].forEach(s => $(s).hidden = s !== id); }
+let lastFlow = "s1";
+function show(id){
+  ["s1","s2","s3","s4","s5","s6"].forEach(s => $(s).hidden = s !== id);
+  if (id <= "s4") lastFlow = id;
+  if (id !== "s2") stopCam();
+  const v = id === "s5" ? "gal" : id === "s6" ? "set" : "new";
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("on", b.dataset.v === v));
+}
 function loadImg(file){
   return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = URL.createObjectURL(file); });
 }
@@ -199,7 +243,7 @@ al.addEventListener("wheel", e => {
 }, { passive: false });
 
 $("done").onclick = () => {
-  urls = null;
+  urls = null; gdirty = false; autoName(); $("sv").textContent = "";
   shotC = document.createElement("canvas"); shotC.width = W; shotC.height = H;
   const c = shotC.getContext("2d"); c.fillStyle = "#000"; c.fillRect(0, 0, W, H);
   drawAfter(c, 1); show("s4"); render();
@@ -227,7 +271,7 @@ function render(){
   tag(c, $("lb").value, 0, 0); tag(c, $("la").value, stack ? 0 : W, stack ? H : 0);
 }
 document.querySelectorAll("input[name=lay]").forEach(i => i.onchange = render);
-$("lb").oninput = $("la").oninput = render;
+$("lb").oninput = $("la").oninput = () => { if (!gdirty) autoName(); render(); };
 
 let urls = null;
 function sliderPage(){
@@ -265,6 +309,114 @@ if (canShare) {
     try { await navigator.share({ files: [new File([await blob()], "before-after.jpg", { type: "image/jpeg" })] }); } catch (e) {}
   };
 }
+
+/* gallery + settings */
+let gdirty = false;
+const autoName = () => { $("gname").value = ($("lb").value.trim() + " to " + $("la").value.trim()).replace(/^ to | to $/g, "") || "Before and after"; };
+$("gname").oninput = () => gdirty = true;
+
+const defaults = () => {
+  const h = location.hostname, seg = location.pathname.split("/")[1] || "";
+  return h.endsWith(".github.io")
+    ? { owner: h.split(".")[0], repo: seg && !seg.includes(".") ? seg : h, branch: "main", token: "" }
+    : { owner: "", repo: "", branch: "main", token: "" };
+};
+const getCfg = () => { let s = {}; try { s = JSON.parse(localStorage.getItem("matchshot") || "{}"); } catch (e) {} return { ...defaults(), ...s }; };
+function fillCfg(){ const c = getCfg(); $("cOwner").value = c.owner; $("cRepo").value = c.repo; $("cBranch").value = c.branch; $("cToken").value = c.token; }
+
+const enc = p => p.split("/").map(encodeURIComponent).join("/");
+async function api(c, path, method, body, root){
+  const h = { Accept: "application/vnd.github+json" };
+  if (c.token) h.Authorization = "Bearer " + c.token;
+  if (body) h["Content-Type"] = "application/json";
+  const u = "https://api.github.com/repos/" + c.owner + "/" + c.repo +
+    (root ? "" : "/contents/" + enc(path) + (method === "GET" ? "?ref=" + encodeURIComponent(c.branch) : ""));
+  const r = await fetch(u, { method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  if (!r.ok) {
+    let m = "HTTP " + r.status; try { m = (await r.json()).message || m; } catch (e) {}
+    const err = new Error(m); err.status = r.status; throw err;
+  }
+  return r.json();
+}
+const b64 = s => { const b = new TextEncoder().encode(s); let t = ""; for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(t); };
+const slugify = n => n.normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "shot";
+
+$("cSave").onclick = async () => {
+  const c = { owner: $("cOwner").value.trim(), repo: $("cRepo").value.trim(), branch: $("cBranch").value.trim() || "main", token: $("cToken").value.trim() };
+  try { localStorage.setItem("matchshot", JSON.stringify(c)); } catch (e) {}
+  $("cMsg").textContent = "Testing…";
+  try {
+    const r = await api(c, "", "GET", null, true);
+    $("cMsg").textContent = r.permissions && r.permissions.push ? "Connected. You can save and delete." : "Connected, but this token cannot write. Check its Contents permission.";
+  } catch (e) { $("cMsg").textContent = "Failed: " + e.message; }
+};
+
+function thumb(){
+  const k = Math.min(1, 600 / (W * 2)), w = Math.round(W * k), h = Math.round(H * k), t = document.createElement("canvas");
+  t.width = w * 2; t.height = h; const c = t.getContext("2d");
+  c.drawImage(refC, 0, 0, w, h); c.drawImage(shotC, w, 0, w, h);
+  return t.toDataURL("image/jpeg", .8).split(",")[1];
+}
+$("save").onclick = async () => {
+  const c = getCfg(), sv = $("sv");
+  if (!c.owner || !c.repo || !c.token) { sv.textContent = "Add your repo and token in Settings first."; return; }
+  const slug = slugify($("gname").value) + "-" + Date.now().toString(36), msg = "Add comparison " + slug;
+  $("save").disabled = true; sv.textContent = "Saving…";
+  try {
+    await api(c, "sliders/" + slug + ".html", "PUT", { message: msg, content: b64(sliderPage()), branch: c.branch });
+    await api(c, "sliders/" + slug + ".jpg", "PUT", { message: msg, content: thumb(), branch: c.branch });
+    sv.textContent = "Saved. Its link goes live in about a minute. Find it in the Gallery tab.";
+  } catch (e) { sv.textContent = "Could not save: " + e.message; }
+  $("save").disabled = false;
+};
+
+const baseUrl = () => location.protocol.startsWith("http") ? new URL("sliders/", location.href).href
+  : "https://" + getCfg().owner + ".github.io/" + getCfg().repo + "/sliders/";
+async function loadGallery(){
+  const c = getCfg(), list = $("glist"), msg = $("gmsg"); list.textContent = "";
+  if (!c.owner || !c.repo) { msg.textContent = "Add your repo in Settings first."; return; }
+  msg.textContent = "Loading…";
+  let files = [];
+  try { files = await api(c, "sliders", "GET"); }
+  catch (e) { if (e.status !== 404) { msg.textContent = "Could not load: " + e.message; return; } }
+  const jpg = {}; files.forEach(f => { if (f.name.endsWith(".jpg")) jpg[f.name.slice(0, -4)] = f; });
+  const items = files.filter(f => f.name.endsWith(".html"))
+    .map(f => { const slug = f.name.slice(0, -5); return { f, slug, t: parseInt(slug.split("-").pop(), 36) || 0 }; })
+    .sort((a, b) => b.t - a.t);
+  msg.textContent = items.length ? "Links go live about a minute after saving." : "Nothing saved yet.";
+  const mk = (label, fn) => { const b = document.createElement("button"); b.textContent = label; b.onclick = () => fn(b); return b; };
+  items.forEach(o => {
+    const title = o.slug.replace(/-[^-]*$/, "").replace(/-/g, " "), url = baseUrl() + encodeURIComponent(o.slug) + ".html";
+    const card = document.createElement("div"); card.className = "card";
+    if (jpg[o.slug]) { const im = new Image(); im.alt = ""; im.src = jpg[o.slug].download_url; card.append(im); }
+    const t = document.createElement("strong"); t.textContent = title;
+    const d = document.createElement("span"); d.textContent = o.t ? new Date(o.t).toLocaleDateString() : "";
+    const row = document.createElement("div"); row.className = "row";
+    row.append(
+      mk("Open", () => window.open(url, "_blank")),
+      mk("Copy link", async b => {
+        try { await navigator.clipboard.writeText(url); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy link", 1500); }
+        catch (e) { prompt("Copy this link", url); }
+      }),
+      mk("Delete", async () => {
+        if (!confirm('Delete "' + title + '"? This removes it from the repo.')) return;
+        const cc = getCfg(); if (!cc.token) { msg.textContent = "Add your token in Settings to delete."; return; }
+        try {
+          for (const f of [o.f, jpg[o.slug]]) if (f) await api(cc, f.path, "DELETE", { message: "Delete " + f.name, sha: f.sha, branch: cc.branch });
+          loadGallery();
+        } catch (e) { msg.textContent = "Could not delete: " + e.message; }
+      }));
+    card.append(t, d, row); list.append(card);
+  });
+}
+$("gref").onclick = loadGallery;
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  const v = b.dataset.v;
+  if (v === "new") { show(lastFlow); if (lastFlow === "s2") startCam(); }
+  else if (v === "gal") { show("s5"); loadGallery(); }
+  else { show("s6"); fillCfg(); }
+});
+show("s1");
 </script>
 </body>
 </html>

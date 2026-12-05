@@ -103,7 +103,9 @@ input[type=text]{font:inherit;color:var(--tx);background:var(--panel);border:1px
       <input id="lb" type="text" value="Before" placeholder="Before label" aria-label="Before label">
       <input id="la" type="text" value="After" placeholder="After label" aria-label="After label">
     </div>
-    <p>Edit the labels to add dates. Leave one empty to hide it.</p>
+    <label class="sl"><span>Size</span><input id="lsz" type="range" min="2" max="12" step="0.5" value="5"></label>
+    <p>Edit the labels to add dates (empty hides one). Drag a label on the image to move it; moving works in Side by side or Stacked view.</p>
+    <button id="lreset">Reset labels</button>
     <input id="gname" type="text" value="Before and after" placeholder="Gallery name" aria-label="Gallery name">
     <button id="save" class="pri">Save to gallery</button>
     <p id="sv"></p>
@@ -251,12 +253,16 @@ $("done").onclick = () => {
 $("adjust").onclick = () => show("s3");
 
 /* result */
-function tag(c, text, x, y){
-  if (!text.trim()) return;
-  const s = Math.round(W * 0.035); c.font = "600 " + s + "px system-ui,sans-serif";
-  const w = c.measureText(text).width + s, h = s * 1.7;
-  c.fillStyle = "rgba(0,0,0,.55)"; c.beginPath(); c.roundRect(x + s / 2, y + s / 2, w, h, h / 2); c.fill();
-  c.fillStyle = "#fff"; c.textBaseline = "middle"; c.fillText(text, x + s, y + s / 2 + h / 2);
+const lab = { size: 5, b: { x: .02, y: .02 }, a: { x: null, y: .02 } }, hits = {};
+function tag(c, text, ox, oy, key){
+  if (!text.trim()) { hits[key] = null; return; }
+  const s = Math.round(W * lab.size / 100); c.font = "600 " + s + "px system-ui,sans-serif";
+  const w = c.measureText(text).width + s, h = s * 1.7, p = lab[key];
+  const fx = p.x === null ? W - w - W * .02 : p.x * W;
+  const x = ox + Math.max(0, Math.min(fx, W - w)), y = oy + Math.max(0, Math.min(p.y * H, H - h));
+  c.fillStyle = "rgba(0,0,0,.55)"; c.beginPath(); c.roundRect(x, y, w, h, h / 2); c.fill();
+  c.fillStyle = "#fff"; c.textBaseline = "middle"; c.fillText(text, x + s / 2, y + h / 2);
+  hits[key] = { x, y, w, h, ox, oy };
 }
 const mode = () => document.querySelector("input[name=lay]:checked").value;
 function render(){
@@ -268,7 +274,7 @@ function render(){
   const o = $("out"); o.width = stack ? W : W * 2; o.height = stack ? H * 2 : H;
   const c = o.getContext("2d");
   c.drawImage(refC, 0, 0); c.drawImage(shotC, stack ? 0 : W, stack ? H : 0);
-  tag(c, $("lb").value, 0, 0); tag(c, $("la").value, stack ? 0 : W, stack ? H : 0);
+  tag(c, $("lb").value, 0, 0, "b"); tag(c, $("la").value, stack ? 0 : W, stack ? H : 0, "a");
 }
 document.querySelectorAll("input[name=lay]").forEach(i => i.onchange = render);
 $("lb").oninput = $("la").oninput = () => { if (!gdirty) autoName(); render(); };
@@ -282,16 +288,17 @@ function sliderPage(){
   }
   const esc = s => s.replace(/[&<>"]/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[m]));
   const lb = $("lb").value.trim(), la = $("la").value.trim();
+  const lbl = (t, p) => t ? '<div class="l" style="top:' + p.y * 100 + "%;" + (p.x === null ? "right:2%" : "left:" + p.x * 100 + "%") + '">' + esc(t) + "</div>" : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(lb || "Before")} / ${esc(la || "After")}</title><style>
 html,body{margin:0;height:100%;background:#14161a}body{display:grid;place-items:center}
-.c{position:relative;aspect-ratio:${W}/${H};width:min(100vw,calc(100dvh*${W / H}));overflow:hidden;user-select:none}
+.c{position:relative;aspect-ratio:${W}/${H};width:min(100vw,calc(100dvh*${W / H}));overflow:hidden;user-select:none;container-type:inline-size}
 .c img{position:absolute;inset:0;width:100%;height:100%;display:block}
 #t{clip-path:inset(0 50% 0 0)}
 .h{position:absolute;top:0;bottom:0;left:50%;width:3px;margin-left:-1.5px;background:#fff;pointer-events:none}
 .h::after{content:"";position:absolute;top:50%;left:50%;width:36px;height:36px;margin:-18px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
-.l{position:absolute;top:10px;padding:4px 12px;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;font:600 14px system-ui,sans-serif;pointer-events:none}
+.l{position:absolute;padding:0 .5em;line-height:1.7;white-space:nowrap;border-radius:99px;background:rgba(0,0,0,.55);color:#fff;font:600 ${lab.size}cqw/1.7 system-ui,sans-serif;pointer-events:none}
 input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}
-</style></head><body><div class="c"><img src="${urls.a}" alt="${esc(la || "After")}"><img id="t" src="${urls.b}" alt="${esc(lb || "Before")}"><div class="h" id="h"></div>${lb ? '<div class="l" style="left:10px">' + esc(lb) + "</div>" : ""}${la ? '<div class="l" style="right:10px">' + esc(la) + "</div>" : ""}<input id="i" type="range" min="0" max="100" step="0.1" value="50" aria-label="Compare before and after"></div><script>var i=document.getElementById("i"),t=document.getElementById("t"),h=document.getElementById("h");i.oninput=function(){t.style.clipPath="inset(0 "+(100-i.value)+"% 0 0)";h.style.left=i.value+"%"};<\/script></body></html>`;
+</style></head><body><div class="c"><img src="${urls.a}" alt="${esc(la || "After")}"><img id="t" src="${urls.b}" alt="${esc(lb || "Before")}"><div class="h" id="h"></div>${lbl(lb, lab.b)}${lbl(la, lab.a)}<input id="i" type="range" min="0" max="100" step="0.1" value="50" aria-label="Compare before and after"></div><script>var i=document.getElementById("i"),t=document.getElementById("t"),h=document.getElementById("h");i.oninput=function(){t.style.clipPath="inset(0 "+(100-i.value)+"% 0 0)";h.style.left=i.value+"%"};<\/script></body></html>`;
 }
 
 const blob = () => new Promise(r => $("out").toBlob(r, "image/jpeg", 0.92));
@@ -416,6 +423,29 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
   else if (v === "gal") { show("s5"); loadGallery(); }
   else { show("s6"); fillCfg(); }
 });
+
+/* label size + dragging */
+$("lsz").oninput = e => { lab.size = +e.target.value; render(); };
+$("lreset").onclick = () => { lab.b = { x: .02, y: .02 }; lab.a = { x: null, y: .02 }; render(); };
+const out = $("out"); let drag = null;
+function hitAt(cx, cy){
+  const r = out.getBoundingClientRect(), k = out.width / r.width, px = (cx - r.left) * k, py = (cy - r.top) * k;
+  for (const key of ["a", "b"]) { const t = hits[key]; if (t && px >= t.x && px <= t.x + t.w && py >= t.y && py <= t.y + t.h) return { key, px, py, t }; }
+  return null;
+}
+out.addEventListener("touchstart", e => { const t = e.touches[0]; if (hitAt(t.clientX, t.clientY)) e.preventDefault(); }, { passive: false });
+out.onpointerdown = e => {
+  const h = hitAt(e.clientX, e.clientY); if (!h) return;
+  drag = { key: h.key, gx: h.px - h.t.x, gy: h.py - h.t.y }; out.setPointerCapture(e.pointerId);
+};
+out.onpointermove = e => {
+  if (!drag) { out.style.cursor = hitAt(e.clientX, e.clientY) ? "move" : ""; return; }
+  const r = out.getBoundingClientRect(), k = out.width / r.width, t = hits[drag.key];
+  const px = (e.clientX - r.left) * k, py = (e.clientY - r.top) * k;
+  lab[drag.key] = { x: Math.max(0, Math.min((W - t.w) / W, (px - drag.gx - t.ox) / W)), y: Math.max(0, Math.min((H - t.h) / H, (py - drag.gy - t.oy) / H)) };
+  render();
+};
+out.onpointerup = out.onpointercancel = () => { drag = null; };
 show("s1");
 </script>
 </body>
